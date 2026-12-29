@@ -2,6 +2,7 @@ package com.github.ike2117.tailscale.command;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,13 +14,19 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.tree.CommandNode;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -139,6 +146,7 @@ class ReflectiveBrigadierRegistrarTest {
             new TailscaleCommandHandler(platform, new TailscaleManager(platform), Runnable::run);
         CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
         assertTrue(ReflectiveBrigadierRegistrar.register(dispatcher, handler, platform.logger()));
+        assertTrue(warns.isEmpty(), "Missing PermissionProviderCheck is expected on older Minecraft: " + warns);
 
         for (String command : new String[] { "tailscale", "tailscale status", "ts status" }) {
             infos.clear();
@@ -269,5 +277,103 @@ class ReflectiveBrigadierRegistrarTest {
         server.queue.forEach(Runnable::run);
         assertTrue(source.feedbackThreads.stream().allMatch(Thread.currentThread()::equals));
         assertEquals(server.queue.size(), source.feedbackThreads.size());
+    }
+
+    /**
+     * Compiles a minimal MC 26.4 permission API into a loader that cannot see the test classpath, whose
+     * {@code Permissions} fixture and missing {@code PermissionProviderCheck} the fallback tests rely on.
+     */
+    private URLClassLoader compileNativePermissionApi(String gamemasterInitializer) throws Exception {
+        Map<String, String> sources = Map.of(
+            "Permission", "public record Permission(String id) {}",
+            "Permissions", "public class Permissions { public static final Object COMMANDS_GAMEMASTER = "
+                + gamemasterInitializer + "; }",
+            "PermissionSet", "public interface PermissionSet { boolean hasPermission(Permission permission); }",
+            "PermissionCheck", "public interface PermissionCheck { boolean check(PermissionSet permissions);"
+                + " record Require(Permission permission) implements PermissionCheck {"
+                + " public boolean check(PermissionSet permissions) { return permissions.hasPermission(permission); } } }",
+            "PermissionProviderCheck", "public record PermissionProviderCheck(PermissionCheck test)"
+                + " implements java.util.function.Predicate<Source> {"
+                + " public boolean test(Source source) { return test.check(source.permissions()); } }",
+            "Source", "public record Source(boolean gamemaster) { public PermissionSet permissions() {"
+                + " return p -> gamemaster && p == Permissions.COMMANDS_GAMEMASTER; } }"
+        );
+        Path sourceDir = Files.createDirectories(tempDir.resolve("native-src"));
+        Path classDir = Files.createDirectories(tempDir.resolve("native-classes"));
+        List<String> args = new ArrayList<>(List.of("-proc:none", "-d", classDir.toString()));
+        for (Map.Entry<String, String> source : sources.entrySet()) {
+            Path file = sourceDir.resolve(source.getKey() + ".java");
+            Files.writeString(file, "package net.minecraft.server.permissions;\n" + source.getValue());
+            args.add(file.toString());
+        }
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new)));
+        return new URLClassLoader(
+            new URL[] { classDir.toUri().toURL() }, ClassLoader.getPlatformClassLoader());
+    }
+
+    private CommandDispatcher<Object> registerWithContextLoader(ClassLoader loader, List<String> warns) {
+        TailscalePlatform platform = testPlatform(new ArrayList<>(), warns);
+        TailscaleCommandHandler handler =
+            new TailscaleCommandHandler(platform, new TailscaleManager(platform), Runnable::run);
+        CommandDispatcher<Object> dispatcher = new CommandDispatcher<>();
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        thread.setContextClassLoader(loader);
+        try {
+            assertTrue(ReflectiveBrigadierRegistrar.register(dispatcher, handler, platform.logger()));
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+        return dispatcher;
+    }
+
+    @Test
+    void gatesEveryNodeWithNativePermissionProviderCheck() throws Exception {
+        try (URLClassLoader loader = compileNativePermissionApi("new Permission(\"commands/gamemaster\")")) {
+            List<String> warns = new ArrayList<>();
+            CommandDispatcher<Object> dispatcher = registerWithContextLoader(loader, warns);
+            assertTrue(warns.isEmpty(), warns.toString());
+
+            Class<?> checkClass = loader.loadClass("net.minecraft.server.permissions.PermissionProviderCheck");
+            var sourceConstructor = loader.loadClass("net.minecraft.server.permissions.Source")
+                .getConstructor(boolean.class);
+            Object authorized = sourceConstructor.newInstance(true);
+            Object unauthorized = sourceConstructor.newInstance(false);
+
+            for (String rootName : new String[] { "tailscale", "ts" }) {
+                CommandNode<Object> root = dispatcher.getRoot().getChild(rootName);
+                List<CommandNode<Object>> nodes = new ArrayList<>(root.getChildren());
+                assertEquals(TailscaleCommandHandler.SUBCOMMANDS.size(), nodes.size());
+                nodes.add(root);
+                for (CommandNode<Object> node : nodes) {
+                    assertInstanceOf(checkClass, node.getRequirement(), node.getName());
+                    assertTrue(node.canUse(authorized), node.getName());
+                    assertFalse(node.canUse(unauthorized), node.getName());
+                }
+            }
+            assertEquals(1, dispatcher.execute("ts status", authorized));
+            assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("ts status", unauthorized));
+        }
+    }
+
+    @Test
+    void warnsAndFallsBackWhenNativePermissionCheckCannotBeCreated() throws Exception {
+        Map<String, String> causeByInitializer = Map.of(
+            "null", "not a Permission: null",
+            "\"not a permission\"", "not a Permission: java.lang.String",
+            "Integer.valueOf(\"broken\")", "NumberFormatException"
+        );
+        for (Map.Entry<String, String> entry : causeByInitializer.entrySet()) {
+            try (URLClassLoader loader = compileNativePermissionApi(entry.getKey())) {
+                List<String> warns = new ArrayList<>();
+                CommandDispatcher<Object> dispatcher = registerWithContextLoader(loader, warns);
+                assertEquals(1, warns.size(), warns.toString());
+                assertTrue(warns.get(0).contains(entry.getValue()), warns.toString());
+
+                CommandNode<Object> root = dispatcher.getRoot().getChild("tailscale");
+                assertTrue(root.canUse(new MojangSource(2)));
+                assertFalse(root.canUse(new MojangSource(1)));
+            }
+        }
     }
 }

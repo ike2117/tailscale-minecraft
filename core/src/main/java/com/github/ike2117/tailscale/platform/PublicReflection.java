@@ -118,11 +118,10 @@ public final class PublicReflection {
         }
     }
 
-    /** Describes a reflection failure, unwrapping {@link InvocationTargetException}. */
+    /** Describes a reflection failure, unwrapping exceptions thrown by the invoked member or a static initializer. */
     public static String describe(Throwable failure) {
-        Throwable cause = failure instanceof InvocationTargetException && failure.getCause() != null
-            ? failure.getCause()
-            : failure;
+        boolean wrapper = failure instanceof InvocationTargetException || failure instanceof ExceptionInInitializerError;
+        Throwable cause = wrapper && failure.getCause() != null ? failure.getCause() : failure;
         return cause.toString();
     }
 }
