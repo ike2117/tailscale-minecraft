@@ -1,0 +1,20 @@
+{
+  "hostname": "mc-proxy-1",
+  "stateDir": "@STATE_DIR@",
+  "authKey": "tskey-auth-\"quoted\"\\key",
+  "controlUrl": "https://headscale.example.com:8443/base",
+  "ephemeral": true,
+  "forwards": [
+    {"bindAddress": "127.0.0.1:25566", "target": "100.64.0.10:25565"},
+    {"bindAddress": "[::1]:25567", "target": "[fd7a:115c:a1e0::2]:5432"},
+    {"bindAddress": "127.0.0.2:25566", "target": "db-server.tail1234.ts.net:5432"}
+  ],
+  "inboundTcp": [
+    {"listenPort": 19132, "target": "127.0.0.1:19132"},
+    {"listenPort": 25565, "target": "[::1]:25565"}
+  ],
+  "inboundUdp": [
+    {"listenPort": 19132, "target": "127.0.0.1:19132"},
+    {"listenPort": 24454, "target": "[::1]:24455"}
+  ]
+}

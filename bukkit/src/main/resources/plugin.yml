@@ -1,0 +1,17 @@
+name: TailscaleMinecraft
+version: 0.1.0
+main: com.github.ike2117.tailscale.bukkit.BukkitTailscaleBootstrap
+api-version: '1.17'
+folia-supported: true
+author: ike2117
+description: Cross-platform userspace Tailscale (tsnet) wrapper with outbound TCP and opt-in inbound TCP/UDP for Bukkit, Spigot, Paper, Purpur, and Folia servers.
+commands:
+  tailscale:
+    description: Control and monitor the managed tsbridge Tailscale client.
+    usage: /<command> <start|stop|restart|status|reload>
+    aliases: [ts]
+    permission: tailscale.admin
+permissions:
+  tailscale.admin:
+    description: Allows starting, stopping, restarting, reloading, and inspecting Tailscale status.
+    default: op
