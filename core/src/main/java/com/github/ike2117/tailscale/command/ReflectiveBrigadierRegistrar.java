@@ -3,6 +3,11 @@ package com.github.ike2117.tailscale.command;
 import com.github.ike2117.tailscale.platform.PublicReflection;
 import com.github.ike2117.tailscale.platform.TailscaleLogger;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -17,6 +22,7 @@ import java.util.function.Supplier;
  */
 public final class ReflectiveBrigadierRegistrar {
     private static final int REQUIRED_OP_LEVEL = 2;
+    private static final String PERMISSIONS_PACKAGE = "net.minecraft.server.permissions.";
 
     private ReflectiveBrigadierRegistrar() {}
 
@@ -45,7 +51,7 @@ public final class ReflectiveBrigadierRegistrar {
             Object rootNode = dispatcher.getClass().getMethod("getRoot").invoke(dispatcher);
             Method getChildMethod = rootNode.getClass().getMethod("getChild", String.class);
 
-            Predicate<Object> opOrConsoleCheck = ReflectiveBrigadierRegistrar::hasOperatorPermission;
+            Predicate<Object> opOrConsoleCheck = createRequiresPredicate(cl, logger);
 
             int registered = 0;
             for (String rootName : new String[] { "tailscale", "ts" }) {
@@ -75,6 +81,58 @@ public final class ReflectiveBrigadierRegistrar {
             logger.warn("Could not register Brigadier /tailscale commands reflectively: " + PublicReflection.describe(t));
             return false;
         }
+    }
+
+    /**
+     * MC 26.4+ requires the {@code requires(...)} predicates of its commands to be {@code PermissionProviderCheck}
+     * instances. Older versions without that class use {@link #hasOperatorPermission} directly.
+     */
+    private static Predicate<Object> createRequiresPredicate(ClassLoader dispatcherLoader, TailscaleLogger logger) {
+        // On Forge ModLauncher, the dispatcher's loader is the Brigadier module, not Minecraft's.
+        Set<ClassLoader> candidates = new LinkedHashSet<>(Arrays.asList(
+            dispatcherLoader,
+            ReflectiveBrigadierRegistrar.class.getClassLoader(),
+            Thread.currentThread().getContextClassLoader()
+        ));
+        candidates.remove(null);
+
+        List<String> failures = new ArrayList<>();
+        for (ClassLoader cl : candidates) {
+            try {
+                Class<?> providerCheckClass;
+                try {
+                    providerCheckClass = Class.forName(PERMISSIONS_PACKAGE + "PermissionProviderCheck", true, cl);
+                } catch (ClassNotFoundException expected) {
+                    // Older Minecraft, or a loader that cannot see Minecraft.
+                    continue;
+                }
+                return createNativePermissionCheck(providerCheckClass, cl);
+            } catch (Throwable t) {
+                failures.add(PublicReflection.describe(t));
+            }
+        }
+        if (!failures.isEmpty()) {
+            logger.warn("Could not create Minecraft's native command permission check; using the fallback check: "
+                + String.join("; ", failures));
+        }
+        return ReflectiveBrigadierRegistrar::hasOperatorPermission;
+    }
+
+    /** Builds {@code new PermissionProviderCheck(new PermissionCheck.Require(Permissions.COMMANDS_GAMEMASTER))}. */
+    @SuppressWarnings("unchecked")
+    private static Predicate<Object> createNativePermissionCheck(Class<?> providerCheckClass, ClassLoader cl)
+        throws ReflectiveOperationException {
+        Class<?> checkClass = Class.forName(PERMISSIONS_PACKAGE + "PermissionCheck", true, cl);
+        Class<?> requireClass = Class.forName(PERMISSIONS_PACKAGE + "PermissionCheck$Require", true, cl);
+        Class<?> permissionClass = Class.forName(PERMISSIONS_PACKAGE + "Permission", true, cl);
+        Object gamemaster = Class.forName(PERMISSIONS_PACKAGE + "Permissions", true, cl)
+            .getField("COMMANDS_GAMEMASTER").get(null);
+        if (!permissionClass.isInstance(gamemaster)) {
+            throw new IllegalStateException("COMMANDS_GAMEMASTER is not a Permission: "
+                + (gamemaster == null ? "null" : gamemaster.getClass().getName()));
+        }
+        Object require = requireClass.getConstructor(permissionClass).newInstance(gamemaster);
+        return (Predicate<Object>) providerCheckClass.getConstructor(checkClass).newInstance(require);
     }
 
     private static Object createCommandProxy(
