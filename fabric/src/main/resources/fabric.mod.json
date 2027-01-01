@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "tailscale_minecraft",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Tailscale Minecraft",
   "description": "Cross-platform userspace Tailscale (tsnet) wrapper with outbound TCP and opt-in inbound TCP/UDP for Minecraft servers.",
   "authors": [
