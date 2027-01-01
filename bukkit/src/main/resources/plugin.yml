@@ -1,5 +1,5 @@
 name: TailscaleMinecraft
-version: 0.1.1
+version: 0.1.2
 main: com.github.ike2117.tailscale.bukkit.BukkitTailscaleBootstrap
 api-version: '1.17'
 folia-supported: true

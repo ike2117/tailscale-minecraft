@@ -17,7 +17,7 @@ A cross-platform **userspace Tailscale (`tsnet`) wrapper** for Minecraft servers
 Instead of invoking a system `tailscaled` daemon or requiring `/dev/net/tun`, **Tailscale Minecraft** supervises a small embedded Go [`tsnet`](https://pkg.go.dev/tailscale.com/tsnet) helper binary (`tsbridge/`):
 
 - **Zero privileged operations:** Never invokes `tailscaled`, `ip`, `iptables`, or `/dev/net/tun`. Works inside Pterodactyl, Docker, Kubernetes, and shared Minecraft hosts.
-- **Single universal polyglot JAR:** `build/libs/tailscale-minecraft-0.1.1-universal.jar` targets **Java 17 bytecode** (`options.release = 17`, compatible with Java 17/21/25 and MC **1.17–1.21+**) with zero NMS and zero runtime library dependencies.
+- **Single universal polyglot JAR:** `build/libs/tailscale-minecraft-0.1.2-universal.jar` targets **Java 17 bytecode** (`options.release = 17`, compatible with Java 17/21/25 and MC **1.17–1.21+**) with zero NMS and zero runtime library dependencies.
 - **Dedicated `tsnet` helper (`tsbridge/`):** Reads a validated private (`0600`) JSON runtime config snapshot, persists Tailscale node state in a confined private (`0700` dir, `0600` state files) directory inside `<configDir>`, listens only on validated numeric loopback (`127.0.0.0/8` or `[::1]`) addresses on the host, and dials tailnet targets through `tsnet`'s userspace network stack. It listens on the tailnet only for enabled `[InboundTCP]` and `[InboundUDP]` ports. `tsnet.Server.Dial` would fall back to the host network for targets no tailnet peer routes (such as an unknown MagicDNS name), so `tsbridge` instead resolves and classifies each target first and refuses such targets without opening any connection.
 - **SHA-256 binary extraction & symlink hygiene:** Detects `linux-amd64`, `linux-arm64`, and `windows-amd64`, rejects symbolic links for `tailscale.conf`, `.tsbridge-runtime.json`, the confined state directory (and intermediate path components), everything `tsnet` keeps in it (`tailscaled.state` and, in helpers built with diagnostic logs, `tailscaled.log.conf`, `tailscaled.log1.txt`, `tailscaled.log2.txt`, ...; hard links are rejected too), `<configDir>/bin`, the extracted binary, and the `.sha256` sidecar, verifies SHA-256 before extraction and before every watchdog restart, and applies POSIX executable permissions.
 - **Immutable `0600` runtime config snapshot & clean child env:** Every validated session writes a private (`0600` POSIX) `.tsbridge-runtime.json` snapshot canonically from the validated model, strips `TS_*`, `TSNET_*`, `TAILSCALE_*`, and `SSLKEYLOGFILE` from the child process environment (so `tsnet` cannot consume unvalidated settings such as `TS_CONTROL_URL` or `TSNET_FORCE_LOGIN`; only `TS_NO_LOGS_NO_SUPPORT` is passed through), and re-verifies snapshot SHA-256, state dir confinement, and binary integrity before every watchdog restart.
@@ -45,7 +45,7 @@ On Forge and NeoForge, physical-side detection fails closed: the mod stays disab
 
 ## Quick Start
 
-1. **Install the JAR:** Drop `tailscale-minecraft-0.1.1-universal.jar` into your platform's folder from the table above (`mods/` or `plugins/`). Note: locally built JARs only embed `tsbridge` when built with `-PbundleHelper=true`; otherwise set `TAILSCALE_BIN` to your standalone `tsbridge` binary.
+1. **Install the JAR:** Drop `tailscale-minecraft-0.1.2-universal.jar` into your platform's folder from the table above (`mods/` or `plugins/`). Note: locally built JARs only embed `tsbridge` when built with `-PbundleHelper=true`; otherwise set `TAILSCALE_BIN` to your standalone `tsbridge` binary.
 2. **Generate the config:** Start the server once. It will start normally, log a "not configured" warning, and create `tailscale.conf` at the platform config path above.
 3. **Create a Tailscale auth key:**
    - Open the Tailscale admin console → **Settings** → **Keys** → **Generate auth key**.
@@ -265,7 +265,7 @@ tailscale-minecraft/
 ```bash
 ./gradlew build
 ```
-Produces `build/libs/tailscale-minecraft-0.1.1-universal.jar` without compiling or bundling the Go `tsbridge` binaries (ideal for fast local Java dev/CI, or deployments using `TAILSCALE_BIN`).
+Produces `build/libs/tailscale-minecraft-0.1.2-universal.jar` without compiling or bundling the Go `tsbridge` binaries (ideal for fast local Java dev/CI, or deployments using `TAILSCALE_BIN`).
 
 ### Building the Go Helper (`tsbridge`) Standalone
 Requires the Go version in `tsbridge/go.mod` (Go 1.21+ downloads it automatically). Keep that version and `tailscale.com` current, since `tsbridge` embeds the Go standard library and the Tailscale client and receives their security fixes only by being rebuilt. CI runs `govulncheck` against both on every change and weekly.

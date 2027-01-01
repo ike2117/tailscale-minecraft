@@ -4,7 +4,7 @@ license="GPL-3.0-only"
 
 [[mods]]
 modId="tailscale_minecraft"
-version="0.1.1"
+version="0.1.2"
 displayName="Tailscale Minecraft"
 displayTest="IGNORE_ALL_VERSION"
 description='''
