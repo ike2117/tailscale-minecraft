@@ -326,3 +326,7 @@ The wrapper trusts the OS user that runs the Minecraft server, and everything th
 - `<configDir>/bin` has group and other write access removed. `<configDir>` itself is left as you configured it, so do not make it writable by other users.
 - Snapshot SHA-256, state directory confinement, and binary integrity are verified right before each launch, though a same-user process could still race between verification and `exec`.
 - `TAILSCALE_BIN` is trusted as configured and is **not** checksum-verified; the path itself must not be a symbolic link (pass the output of `readlink -f`).
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).

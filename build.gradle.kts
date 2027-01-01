@@ -145,6 +145,8 @@ val universalJar = tasks.register<Jar>("universalJar") {
     archiveClassifier.set("universal")
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
+    from(rootProject.file("LICENSE")) { into("META-INF") }
+
     platformModules.forEach { modulePath ->
         val sub = project(modulePath)
         dependsOn(sub.tasks.named("classes"))
